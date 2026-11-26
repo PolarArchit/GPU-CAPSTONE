@@ -1,0 +1,23 @@
+# Build output (rebuilt by make / build.ps1)
+build/
+bin/*
+!bin/.gitkeep
+*.o
+*.obj
+*.exp
+*.lib
+*.pdb
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Presentation build output (the video goes on YouTube, not in git)
+presentation/build/
+presentation/video/*.mp4

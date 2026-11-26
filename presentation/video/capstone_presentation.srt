@@ -1,0 +1,328 @@
+1
+00:00:00,600 --> 00:00:06,543
+Hi, and welcome to my capstone project for the GPU Programming Specialization.
+
+2
+00:00:06,893 --> 00:00:11,407
+My project is called GPU Frequency-Domain Image Filtering.
+
+3
+00:00:11,757 --> 00:00:21,175
+It uses NVIDIA's cuFFT library, the Thrust library, and my own CUDA kernels to filter batches of images in the frequency domain.
+
+4
+00:00:21,525 --> 00:00:33,907
+In the next few minutes, I will explain the idea, walk through the GPU pipeline, show how I checked that the results are correct, and share the performance numbers and what I learned.
+
+5
+00:00:34,507 --> 00:00:37,161
+First, the core idea.
+
+6
+00:00:37,511 --> 00:00:40,695
+Any image can be thought of as a mix of waves.
+
+7
+00:00:41,045 --> 00:00:48,613
+Slow waves, or low frequencies, describe the smooth parts of an image, like broad shapes and lighting.
+
+8
+00:00:48,963 --> 00:00:56,537
+Fast waves, or high frequencies, describe sharp changes, like edges, fine texture, and noise.
+
+9
+00:00:56,887 --> 00:01:02,891
+The Fast Fourier Transform, or FFT, splits an image into these waves.
+
+10
+00:01:03,241 --> 00:01:08,789
+It is a bit like the equalizer on a music player, which shows the bass and the treble.
+
+11
+00:01:09,139 --> 00:01:13,133
+Once the image is in this form, filtering is easy.
+
+12
+00:01:13,483 --> 00:01:21,416
+We simply turn some frequencies up and others down, and then run the inverse FFT to get an image back.
+
+13
+00:01:22,016 --> 00:01:24,910
+Why work in the frequency domain at all?
+
+14
+00:01:25,260 --> 00:01:31,713
+Filtering directly on the pixels uses convolution, and its cost grows with the size of the filter.
+
+15
+00:01:32,063 --> 00:01:39,021
+For an N by N image and a K by K filter, the cost is on the order of N squared times K squared.
+
+16
+00:01:39,371 --> 00:01:50,814
+In the frequency domain, any filter, no matter how wide or how unusual its shape, costs the same: two FFTs, and one multiplication per frequency.
+
+17
+00:01:51,164 --> 00:01:54,188
+That is on the order of N squared log N.
+
+18
+00:01:54,538 --> 00:02:03,236
+And FFTs are exactly the kind of work that GPUs, and the cuFFT library, are very good at.
+
+19
+00:02:03,836 --> 00:02:06,810
+The program supports seven filters.
+
+20
+00:02:07,160 --> 00:02:13,693
+The Gaussian low-pass filter keeps the low frequencies, so it smooths the image and removes noise.
+
+21
+00:02:14,043 --> 00:02:19,812
+The Gaussian high-pass filter does the opposite, and keeps only edges and fine detail.
+
+22
+00:02:20,162 --> 00:02:26,340
+The Butterworth versions of these two have a sharper cutoff, which you can tune with an order parameter.
+
+23
+00:02:26,690 --> 00:02:33,273
+The band-pass filter keeps a range of frequencies in the middle, which selects features of a certain size.
+
+24
+00:02:33,623 --> 00:02:39,876
+The sharpen filter keeps the original image, and adds extra high-frequency detail on top.
+
+25
+00:02:40,226 --> 00:02:46,615
+Finally, there is an all-pass filter, which changes nothing, and is used for testing.
+
+26
+00:02:46,965 --> 00:02:52,673
+Each filter is a single formula of the distance from the center of the spectrum.
+
+27
+00:02:53,273 --> 00:02:57,222
+Here is the GPU pipeline that every image goes through.
+
+28
+00:02:57,572 --> 00:03:02,126
+First, the image is copied from the CPU to the GPU.
+
+29
+00:03:02,476 --> 00:03:08,419
+Second, cuFFT runs a real-to-complex, two-dimensional FFT.
+
+30
+00:03:08,769 --> 00:03:15,008
+Third, my custom filter kernel runs, with one GPU thread for each frequency.
+
+31
+00:03:15,358 --> 00:03:22,676
+Each thread works out how far its frequency is from the center, computes the filter gain, and multiplies.
+
+32
+00:03:23,026 --> 00:03:30,655
+Fourth, cuFFT runs the inverse, complex-to-real transform, which brings the image back.
+
+33
+00:03:31,005 --> 00:03:36,488
+Fifth, Thrust reductions find the minimum, maximum, and mean of the result.
+
+34
+00:03:36,838 --> 00:03:41,887
+Sixth, another small kernel converts the result to eight-bit pixels.
+
+35
+00:03:42,237 --> 00:03:46,891
+And finally, the result is copied back to the CPU and saved.
+
+36
+00:03:47,240 --> 00:03:56,628
+There are also optional diagnostics, which draw the spectrum before and after filtering, and measure how much of the spectral energy each filter kept.
+
+37
+00:03:56,978 --> 00:04:03,607
+Every stage is timed with CUDA events, and the results are logged to a CSV file.
+
+38
+00:04:04,207 --> 00:04:07,810
+Three technical details were important to get right.
+
+39
+00:04:08,160 --> 00:04:10,634
+The first is the half spectrum.
+
+40
+00:04:10,984 --> 00:04:19,433
+For a real image, the frequency data is mirror-symmetric, so cuFFT only stores just over half of the columns.
+
+41
+00:04:19,783 --> 00:04:27,686
+To draw the full spectrum, and to measure the total energy correctly, my code rebuilds the missing half using that symmetry.
+
+42
+00:04:28,036 --> 00:04:30,905
+The second detail is normalization.
+
+43
+00:04:31,255 --> 00:04:40,793
+The cuFFT inverse transform does not divide by the number of pixels, so the raw output is too large by a factor of the width times the height.
+
+44
+00:04:41,142 --> 00:04:46,926
+Instead of running a separate pass, I fold that factor into the filter multiplication.
+
+45
+00:04:47,276 --> 00:04:50,080
+The third detail is plan reuse.
+
+46
+00:04:50,430 --> 00:05:03,912
+Creating a cuFFT plan is slow, so the program creates one plan for each image size and reuses it, and it does an untimed warm-up run, so the timings show steady-state performance.
+
+47
+00:05:04,512 --> 00:05:07,311
+How do I know the results are correct?
+
+48
+00:05:07,661 --> 00:05:15,574
+I wrote an independent CPU version of the same filter, using a simple, double-precision discrete Fourier transform.
+
+49
+00:05:15,924 --> 00:05:23,107
+The filter formulas are shared between the CPU and the GPU code, so both use exactly the same math.
+
+50
+00:05:23,457 --> 00:05:37,554
+Across all twenty runs, four test images times five filters, the largest difference between the GPU and the CPU was about four ten-thousandths of a gray level, on a scale from zero to two hundred and fifty-five.
+
+51
+00:05:37,904 --> 00:05:40,908
+That is just normal floating-point rounding.
+
+52
+00:05:41,258 --> 00:05:50,326
+There is also a self-test mode with six cases, including odd and non-power-of-two image sizes, and all of them pass.
+
+53
+00:05:50,926 --> 00:05:57,100
+Now the performance, measured on my laptop's RTX 4060 GPU.
+
+54
+00:05:57,449 --> 00:06:04,968
+A five hundred and twelve by five hundred and twelve image goes through the whole pipeline in about zero point eight milliseconds.
+
+55
+00:06:05,318 --> 00:06:08,396
+The interesting part is where that time goes.
+
+56
+00:06:08,746 --> 00:06:15,954
+The two FFTs together take only about zero point one two milliseconds, or around fourteen percent.
+
+57
+00:06:16,304 --> 00:06:25,152
+More than half of the time is spent copying data between the CPU and the GPU, and about a quarter goes to the Thrust reductions and the conversion.
+
+58
+00:06:25,502 --> 00:06:31,656
+So at this image size, data movement, not computation, is the bottleneck.
+
+59
+00:06:32,006 --> 00:06:35,119
+I also want to be clear about the speed-up.
+
+60
+00:06:35,469 --> 00:06:42,867
+The CPU version takes about eight hundred milliseconds, but it is a deliberately simple method, used for checking.
+
+61
+00:06:43,217 --> 00:06:51,380
+It is not an optimized CPU FFT library, so the large ratio should not be read as a fair benchmark.
+
+62
+00:06:51,980 --> 00:06:54,469
+Here are some visual results.
+
+63
+00:06:54,819 --> 00:06:58,623
+This test image has simple shapes covered in heavy noise.
+
+64
+00:06:58,973 --> 00:07:03,857
+The Gaussian low-pass filter removes most of the noise and keeps the shapes.
+
+65
+00:07:04,207 --> 00:07:09,710
+The high-pass filter throws away the flat areas, and keeps only the outlines.
+
+66
+00:07:10,060 --> 00:07:18,319
+The sharpen filter makes the edges crisper, but it also makes the noise stronger, which is the expected trade-off.
+
+67
+00:07:18,919 --> 00:07:22,822
+These two test images show the filters even more clearly.
+
+68
+00:07:23,172 --> 00:07:30,656
+The top one is a zone plate: rings that get finer toward the edges, so it contains every frequency at once.
+
+69
+00:07:31,006 --> 00:07:36,004
+Each output shows exactly which band of frequencies that filter lets through.
+
+70
+00:07:36,354 --> 00:07:42,842
+The bottom image is a smooth scene with fine diagonal stripes on top, like periodic interference.
+
+71
+00:07:43,192 --> 00:07:52,690
+The low-pass filter removes the stripes completely and keeps the smooth scene, while the high-pass filter keeps almost nothing but the stripes.
+
+72
+00:07:53,290 --> 00:07:55,749
+So, what did I learn?
+
+73
+00:07:56,099 --> 00:08:04,652
+First, working with real-to-complex FFTs means thinking carefully about symmetry, and it is easy to get the edge cases wrong.
+
+74
+00:08:05,002 --> 00:08:14,955
+Second, reading the library documentation closely really matters, because details like the missing normalization change the results by a huge factor.
+
+75
+00:08:15,305 --> 00:08:18,884
+Third, measuring every stage was eye-opening.
+
+76
+00:08:19,234 --> 00:08:24,318
+I expected the FFT to dominate, but the memory transfers did.
+
+77
+00:08:24,668 --> 00:08:33,830
+And fourth, sharing one set of filter formulas between the host and the device made it simple to build a trustworthy CPU reference.
+
+78
+00:08:34,430 --> 00:08:37,614
+There are several ways to extend this project.
+
+79
+00:08:37,964 --> 00:08:47,007
+Batched transforms, together with CUDA streams and pinned memory, would overlap data transfers with computation for large image sets.
+
+80
+00:08:47,357 --> 00:08:54,190
+The program could also support color images, and automatic notch filters that remove periodic noise.
+
+81
+00:08:54,540 --> 00:09:01,094
+All of the code, the build files, the logs, and the results are in the GitHub repository.
+
+82
+00:09:01,444 --> 00:09:04,373
+Thank you for watching.
+

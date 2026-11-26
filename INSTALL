@@ -1,0 +1,48 @@
+INSTALLATION
+============
+
+Requirements (all platforms)
+----------------------------
+* An NVIDIA GPU with a current driver (check with: nvidia-smi)
+* CUDA Toolkit 11.0 or newer, which includes nvcc, cuFFT and Thrust
+  https://developer.nvidia.com/cuda-downloads
+* A C++17 host compiler
+* Python 3 (to generate the synthetic test images; standard library only)
+* Optional: Pillow (pip install pillow), to convert TIFF/PNG/JPEG inputs to PGM
+  and to produce the PNG comparison montages
+
+Linux (including the Coursera GPU lab)
+--------------------------------------
+1. Check the toolkit:      nvcc --version
+2. Build:                  make
+   For an explicit GPU architecture:  make ARCH="-arch=sm_75"
+3. Run the self tests:     make test
+4. Run the full demo:      ./run.sh
+   Results go to data/output/ (images, results.csv, run_log.txt) and the
+   figures to docs/images/.
+
+CMake alternative:
+   cmake -S . -B build && cmake --build build
+   (builds for the local GPU; override with -DCMAKE_CUDA_ARCHITECTURES=75)
+
+Windows 10/11
+-------------
+1. Install Visual Studio 2022 (or Build Tools) with the
+   "Desktop development with C++" workload.
+2. Install the CUDA Toolkit.
+3. In PowerShell, from the project folder:
+     .\build.ps1          # compiles with nvcc inside a VS x64 environment
+     .\run.ps1            # self tests + all demo filters + figures
+   If script execution is blocked, run each script with:
+     powershell -ExecutionPolicy Bypass -File .\build.ps1
+   To build for a specific architecture:  .\build.ps1 -Arch sm_86
+
+macOS
+-----
+Not supported: recent macOS versions have no CUDA support.
+
+Using your own images
+---------------------
+   pip install pillow
+   python scripts/convert_images.py to-pgm "photos/*.jpg" --out data/input
+   ./bin/gpu_fft_filter --input data/input --filter gaussian-lp --cutoff 0.05 --spectrum

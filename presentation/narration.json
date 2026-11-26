@@ -1,0 +1,144 @@
+[
+  {
+    "id": "title",
+    "sentences": [
+      "Hi, and welcome to my capstone project for the GPU Programming Specialization.",
+      "My project is called GPU Frequency-Domain Image Filtering.",
+      "It uses NVIDIA's CU FFT library, the Thrust library, and my own CUDA kernels to filter batches of images in the frequency domain.",
+      "In the next few minutes, I will explain the idea, walk through the GPU pipeline, show how I checked that the results are correct, and share the performance numbers and what I learned."
+    ]
+  },
+  {
+    "id": "idea",
+    "sentences": [
+      "First, the core idea.",
+      "Any image can be thought of as a mix of waves.",
+      "Slow waves, or low frequencies, describe the smooth parts of an image, like broad shapes and lighting.",
+      "Fast waves, or high frequencies, describe sharp changes, like edges, fine texture, and noise.",
+      "The Fast Fourier Transform, or FFT, splits an image into these waves.",
+      "It is a bit like the equalizer on a music player, which shows the bass and the treble.",
+      "Once the image is in this form, filtering is easy.",
+      "We simply turn some frequencies up and others down, and then run the inverse FFT to get an image back."
+    ]
+  },
+  {
+    "id": "why",
+    "sentences": [
+      "Why work in the frequency domain at all?",
+      "Filtering directly on the pixels uses convolution, and its cost grows with the size of the filter.",
+      "For an N by N image and a K by K filter, the cost is on the order of N squared times K squared.",
+      "In the frequency domain, any filter, no matter how wide or how unusual its shape, costs the same: two FFTs, and one multiplication per frequency.",
+      "That is on the order of N squared log N.",
+      "And FFTs are exactly the kind of work that GPUs, and the CU FFT library, are very good at."
+    ]
+  },
+  {
+    "id": "filters",
+    "sentences": [
+      "The program supports seven filters.",
+      "The Gaussian low-pass filter keeps the low frequencies, so it smooths the image and removes noise.",
+      "The Gaussian high-pass filter does the opposite, and keeps only edges and fine detail.",
+      "The Butterworth versions of these two have a sharper cutoff, which you can tune with an order parameter.",
+      "The band-pass filter keeps a range of frequencies in the middle, which selects features of a certain size.",
+      "The sharpen filter keeps the original image, and adds extra high-frequency detail on top.",
+      "Finally, there is an all-pass filter, which changes nothing, and is used for testing.",
+      "Each filter is a single formula of the distance from the center of the spectrum."
+    ]
+  },
+  {
+    "id": "pipeline",
+    "sentences": [
+      "Here is the GPU pipeline that every image goes through.",
+      "First, the image is copied from the CPU to the GPU.",
+      "Second, CU FFT runs a real-to-complex, two-dimensional FFT.",
+      "Third, my custom filter kernel runs, with one GPU thread for each frequency.",
+      "Each thread works out how far its frequency is from the center, computes the filter gain, and multiplies.",
+      "Fourth, CU FFT runs the inverse, complex-to-real transform, which brings the image back.",
+      "Fifth, Thrust reductions find the minimum, maximum, and mean of the result.",
+      "Sixth, another small kernel converts the result to eight-bit pixels.",
+      "And finally, the result is copied back to the CPU and saved.",
+      "There are also optional diagnostics, which draw the spectrum before and after filtering, and measure how much of the spectral energy each filter kept.",
+      "Every stage is timed with CUDA events, and the results are logged to a CSV file."
+    ]
+  },
+  {
+    "id": "details",
+    "sentences": [
+      "Three technical details were important to get right.",
+      "The first is the half spectrum.",
+      "For a real image, the frequency data is mirror-symmetric, so CU FFT only stores just over half of the columns.",
+      "To draw the full spectrum, and to measure the total energy correctly, my code rebuilds the missing half using that symmetry.",
+      "The second detail is normalization.",
+      "The CU FFT inverse transform does not divide by the number of pixels, so the raw output is too large by a factor of the width times the height.",
+      "Instead of running a separate pass, I fold that factor into the filter multiplication.",
+      "The third detail is plan reuse.",
+      "Creating a CU FFT plan is slow, so the program creates one plan for each image size and reuses it, and it does an untimed warm-up run, so the timings show steady-state performance."
+    ]
+  },
+  {
+    "id": "correctness",
+    "sentences": [
+      "How do I know the results are correct?",
+      "I wrote an independent CPU version of the same filter, using a simple, double-precision discrete Fourier transform.",
+      "The filter formulas are shared between the CPU and the GPU code, so both use exactly the same math.",
+      "Across all twenty runs, four test images times five filters, the largest difference between the GPU and the CPU was about four ten-thousandths of a gray level, on a scale from zero to two hundred and fifty-five.",
+      "That is just normal floating-point rounding.",
+      "There is also a self-test mode with six cases, including odd and non-power-of-two image sizes, and all of them pass."
+    ]
+  },
+  {
+    "id": "performance",
+    "sentences": [
+      "Now the performance, measured on my laptop's RTX 4060 GPU.",
+      "A five hundred and twelve by five hundred and twelve image goes through the whole pipeline in about zero point eight milliseconds.",
+      "The interesting part is where that time goes.",
+      "The two FFTs together take only about zero point one two milliseconds, or around fourteen percent.",
+      "More than half of the time is spent copying data between the CPU and the GPU, and about a quarter goes to the Thrust reductions and the conversion.",
+      "So at this image size, data movement, not computation, is the bottleneck.",
+      "I also want to be clear about the speed-up.",
+      "The CPU version takes about eight hundred milliseconds, but it is a deliberately simple method, used for checking.",
+      "It is not an optimized CPU FFT library, so the large ratio should not be read as a fair benchmark."
+    ]
+  },
+  {
+    "id": "results1",
+    "sentences": [
+      "Here are some visual results.",
+      "This test image has simple shapes covered in heavy noise.",
+      "The Gaussian low-pass filter removes most of the noise and keeps the shapes.",
+      "The high-pass filter throws away the flat areas, and keeps only the outlines.",
+      "The sharpen filter makes the edges crisper, but it also makes the noise stronger, which is the expected trade-off."
+    ]
+  },
+  {
+    "id": "results2",
+    "sentences": [
+      "These two test images show the filters even more clearly.",
+      "The top one is a zone plate: rings that get finer toward the edges, so it contains every frequency at once.",
+      "Each output shows exactly which band of frequencies that filter lets through.",
+      "The bottom image is a smooth scene with fine diagonal stripes on top, like periodic interference.",
+      "The low-pass filter removes the stripes completely and keeps the smooth scene, while the high-pass filter keeps almost nothing but the stripes."
+    ]
+  },
+  {
+    "id": "lessons",
+    "sentences": [
+      "So, what did I learn?",
+      "First, working with real-to-complex FFTs means thinking carefully about symmetry, and it is easy to get the edge cases wrong.",
+      "Second, reading the library documentation closely really matters, because details like the missing normalization change the results by a huge factor.",
+      "Third, measuring every stage was eye-opening.",
+      "I expected the FFT to dominate, but the memory transfers did.",
+      "And fourth, sharing one set of filter formulas between the host and the device made it simple to build a trustworthy CPU reference."
+    ]
+  },
+  {
+    "id": "next",
+    "sentences": [
+      "There are several ways to extend this project.",
+      "Batched transforms, together with CUDA streams and pinned memory, would overlap data transfers with computation for large image sets.",
+      "The program could also support color images, and automatic notch filters that remove periodic noise.",
+      "All of the code, the build files, the logs, and the results are in the GitHub repository.",
+      "Thank you for watching."
+    ]
+  }
+]
